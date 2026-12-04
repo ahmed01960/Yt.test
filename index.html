@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>تجربة مشغّل يوتيوب</title>
+<style>
+:root{--bg:#f3f5f4;--card:#fff;--ink:#16221f;--sub:#5d6b67;--acc:#0f766e;--line:#d5dcda;--err:#b3261e}
+@media (prefers-color-scheme:dark){:root{--bg:#10171a;--card:#182125;--ink:#e6eeec;--sub:#93a39f;--acc:#3cc3b3;--line:#2a373b;--err:#ff8a80}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:system-ui,-apple-system,"Segoe UI",Tahoma,sans-serif;line-height:1.6;padding:14px}
+.wrap{max-width:720px;margin:0 auto}
+h1{font-size:1.2rem;margin:4px 0 12px}
+.row{display:flex;gap:8px}
+input{flex:1;min-width:0;padding:12px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink);font-size:1rem;direction:ltr;text-align:left}
+button{padding:12px 16px;border:0;border-radius:10px;background:var(--acc);color:#fff;font-size:1rem;font-weight:600;cursor:pointer}
+button.ghost{background:var(--card);color:var(--ink);border:1px solid var(--line)}
+#msg{min-height:1.4em;margin:8px 0;color:var(--err);font-size:.95rem}
+.player{position:relative;width:100%;aspect-ratio:16/9;background:#000;border-radius:12px;overflow:hidden}
+.player>div,.player iframe{position:absolute;inset:0;width:100%;height:100%}
+.empty{display:grid;place-items:center;color:#9aa;font-size:.95rem;padding:20px;text-align:center}
+.tools{display:none;margin-top:10px;gap:8px;flex-wrap:wrap;align-items:center}
+.tools.on{display:flex}
+#time{font-variant-numeric:tabular-nums;color:var(--sub);direction:ltr}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>تجربة مشغّل يوتيوب</h1>
+  <div class="row">
+    <input id="url" type="url" inputmode="url" placeholder="الصق رابط يوتيوب هنا">
+    <button id="go">شغّل</button>
+  </div>
+  <div id="msg" role="alert"></div>
+  <div class="player"><div id="yt"></div><div id="empty" class="empty">الصق رابط فيديو واضغط شغّل</div></div>
+  <div class="tools" id="tools">
+    <button class="ghost" id="back">−10 ث</button>
+    <button class="ghost" id="fwd">+10 ث</button>
+    <button class="ghost" id="jump">اقفز لدقيقة 1:00</button>
+    <span id="time">0:00</span>
+  </div>
+</div>
+<script>
+var player=null, apiReady=false, pending=null, timer=null;
+var $=function(id){return document.getElementById(id)};
+
+function parseId(s){
+  s=(s||'').trim();
+  if(/^[\w-]{11}$/.test(s))return s;
+  var m=s.match(/(?:youtu\.be\/|[?&]v=|\/embed\/|\/shorts\/|\/live\/)([\w-]{11})/);
+  return m?m[1]:null;
+}
+function parseStart(s){
+  var m=s.match(/[?&#](?:t|start)=(\d+)/);
+  return m?parseInt(m[1],10):0;
+}
+function fmt(t){t=Math.floor(t||0);var m=Math.floor(t/60),s=t%60;return m+':'+(s<10?'0':'')+s}
+
+var tag=document.createElement('script');
+tag.src='https://www.youtube.com/iframe_api';
+tag.onerror=function(){$('msg').textContent='تعذّر تحميل مشغّل يوتيوب. تأكد من الاتصال بالإنترنت.'};
+document.head.appendChild(tag);
+window.onYouTubeIframeAPIReady=function(){apiReady=true;if(pending){load(pending.id,pending.start);pending=null}};
+
+function load(id,start){
+  $('empty').style.display='none';
+  if(player&&player.loadVideoById){player.loadVideoById({videoId:id,startSeconds:start});return}
+  player=new YT.Player('yt',{
+    videoId:id,
+    playerVars:{playsinline:1,rel:0,start:start},
+    events:{
+      onReady:function(){$('tools').classList.add('on');
+        timer=setInterval(function(){if(player&&player.getCurrentTime)$('time').textContent=fmt(player.getCurrentTime())},500)},
+      onError:function(e){
+        var c=e.data;
+        $('msg').textContent=(c===101||c===150)?'صاحب الفيديو منع تشغيله خارج يوتيوب.':(c===100)?'الفيديو غير موجود أو خاص.':'حدث خطأ في التشغيل (كود '+c+').';
+      }
+    }
+  });
+}
+function run(){
+  $('msg').textContent='';
+  var v=$('url').value, id=parseId(v);
+  if(!id){$('msg').textContent='الرابط غير صحيح. الصق رابط فيديو يوتيوب كامل.';return}
+  var st=parseStart(v);
+  if(apiReady)load(id,st);else{pending={id:id,start:st};$('msg').textContent='جاري تحميل المشغّل...'}
+}
+$('go').onclick=run;
+$('url').addEventListener('keydown',function(e){if(e.key==='Enter')run()});
+$('back').onclick=function(){if(player)player.seekTo(Math.max(0,player.getCurrentTime()-10),true)};
+$('fwd').onclick=function(){if(player)player.seekTo(player.getCurrentTime()+10,true)};
+$('jump').onclick=function(){if(player)player.seekTo(60,true)};
+</script>
+</body>
+</html>
