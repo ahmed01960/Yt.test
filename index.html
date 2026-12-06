@@ -563,7 +563,7 @@ const esc=(s)=>String(s).replace(/[&<>"]/g,(c)=>({'&':'&amp;','<':'&lt;','>':'&g
 const tick=(ms)=>new Promise((r)=>setTimeout(r,ms||0));
 const NORM_TXT=($('quran-norm-data')||{}).textContent;
 const MAX_DUR=1800,CAP=0.84;
-let file=null,busy=false,cancel={v:false},mod=null,modUrl='',pipe=null,pipeKey='',QTready=false,last=null;
+let GEN={},file=null,busy=false,cancel={v:false},mod=null,modUrl='',pipe=null,pipeKey='',QTready=false,last=null;
 
 /* ---------- حالة التخزين ---------- */
 async function modelCacheInfo(model){
@@ -609,9 +609,25 @@ async function getPipe(status){
       if(p&&p.status==='progress'&&p.file){files[p.file]=p;const v=Object.values(files),tot=v.reduce((s,x)=>s+(x.total||0),0),ld=v.reduce((s,x)=>s+(x.loaded||0),0);status('بنزّل النموذج: '+(tot?Math.round(ld/tot*100)+'% من '+Math.round(tot/1048576)+' م.ب':'…'))}
       else if(p&&p.status==='ready')status('النموذج جاهز، بجهّز التشغيل…');
     }});
-    pipeKey=key;
+    pipeKey=key;GEN={patched:false,mode:null};patchGen(pipe);
   }
   return pipe;
+}
+/* بعض نماذج ONNX المحوّلة (زي Basira) generation_config فيها ناقصة فالمكتبة تحسبها «إنجليزي فقط» وترفض language/task.
+ * لو النموذج متعدد اللغات بالفعل (vocab 51865) نكمّل الحقول الناقصة بأرقام التوكنات من الـ tokenizer (مش أرقام ثابتة لو أمكن). */
+function patchGen(p){
+  try{
+    const gc=p.model&&p.model.generation_config,vs=p.model&&p.model.config&&p.model.config.vocab_size;
+    GEN.vocab=vs;GEN.ml0=gc&&gc.is_multilingual;
+    if(!gc||gc.is_multilingual===true||vs!==51865)return;
+    const tk=p.tokenizer,id=(t,d)=>{try{const v=tk.convert_tokens_to_ids([t])[0];return (typeof v==='number'&&v>=0)?v:d}catch(e){return d}};
+    gc.is_multilingual=true;
+    if(!gc.lang_to_id)gc.lang_to_id={'<|ar|>':id('<|ar|>',50272)};
+    if(!gc.task_to_id)gc.task_to_id={transcribe:id('<|transcribe|>',50359),translate:id('<|translate|>',50358)};
+    if(gc.no_timestamps_token_id==null)gc.no_timestamps_token_id=id('<|notimestamps|>',50363);
+    if(gc.decoder_start_token_id==null)gc.decoder_start_token_id=id('<|startoftranscript|>',50258);
+    GEN.patched=true;GEN.ids={ar:gc.lang_to_id['<|ar|>'],tr:gc.task_to_id.transcribe,nots:gc.no_timestamps_token_id,sot:gc.decoder_start_token_id};
+  }catch(e){GEN.patchErr=String(e&&e.message||e)}
 }
 $('save').onclick=async()=>{
   const msg=(m)=>{$('savemsg').textContent=m};$('save').disabled=true;
@@ -644,7 +660,15 @@ async function ensureText(st){
 }
 async function makeTranscribe(st){
   const p=await getPipe(st);
-  return async(slice)=>{const o=await p(slice.slice(),{language:'arabic',task:'transcribe',chunk_length_s:30});return (o&&o.text||'').trim()};
+  return async(slice)=>{
+    let o;
+    if(GEN.mode!=='plain'){
+      try{o=await p(slice.slice(),{language:'arabic',task:'transcribe',chunk_length_s:30});GEN.mode='lang'}
+      catch(e){if(/English-only|is_multilingual/.test(String(e&&e.message||e)))GEN.mode='plain';else throw e}
+    }
+    if(GEN.mode==='plain')o=await p(slice.slice(),{chunk_length_s:30}); /* آخر حل: من غير language/task، والنموذج المتخصص بيطلعها لوحده */
+    return (o&&o.text||'').trim();
+  };
 }
 
 /* ---------- التحليل ---------- */
@@ -677,7 +701,7 @@ const lab=(x)=>x>=0.85?'مؤكد':x>=0.5?'محتمل':'مخفي';
 function report(out,meta,o){
   const cand=(c)=>c&&{s:c.surah,a:c.ayahFrom,s2:c.surahTo,a2:c.ayahTo,score:+c.score.toFixed(3),exc:c.excess!=null?+c.excess.toFixed(3):undefined,len:c.len};
   return JSON.stringify({v:2,page:'asr-test',file:file&&file.name,size:file&&file.size,dur:+meta.duration.toFixed(1),model:o.model,dtype:o.dtype,lib:o.lib,W:o.W,stride:o.stride,srcRate:meta.srcRate,
-    asrSec:+meta.asrSec.toFixed(1),audioSec:+meta.audioSec.toFixed(1),rtf:meta.audioSec?+(meta.asrSec/meta.audioSec).toFixed(2):null,pauses:out.pauses,cancelled:out.cancelled,ua:navigator.userAgent,
+    asrSec:+meta.asrSec.toFixed(1),audioSec:+meta.audioSec.toFixed(1),rtf:meta.audioSec?+(meta.asrSec/meta.audioSec).toFixed(2):null,pauses:out.pauses,cancelled:out.cancelled,ua:navigator.userAgent,gen:GEN,
     windows:out.windows.map((w,i)=>{const r=out.results[i]||{};return {t0:+w.t0.toFixed(1),t1:+w.t1.toFixed(1),text:w.text,err:w.error,top:(r.alts||[]).slice(0,3).map(cand),pick:cand(r.cand),sup:r.support,conf:r.conf}}),
     segments:out.segments.map((s)=>({a:+s.start.toFixed(1),b:+s.end.toFixed(1),s:s.surah,f:s.ayahFrom,t:s.ayahTo,c:s.conf})),bounds:out.bounds});
 }
@@ -694,7 +718,7 @@ function show(out,meta,o){
   $('cp').onclick=async()=>{try{await navigator.clipboard.writeText(txt);$('cpm').textContent='اتنسخ ('+ar(Math.round(txt.length/1024))+' ك.ب). ابعته في المحادثة.'}catch(e){const ta=document.createElement('textarea');ta.readOnly=true;ta.value=txt;$('result').appendChild(ta);ta.select();$('cpm').textContent='حدّد النص وانسخه يدوي'}};
 }
 try{const prev=localStorage.getItem('asr-test-last-report');if(prev){const b=document.createElement('button');b.textContent='آخر تقرير محفوظ (لو الصفحة اتقفلت)';b.style.marginTop='8px';b.onclick=()=>{const ta=document.createElement('textarea');ta.readOnly=true;ta.value=prev;$('result').appendChild(ta);ta.select();b.remove()};$('finfo').after(b)}}catch(e){}
-window.TestPage={makeTranscribe:null,decodeAll:decodeAll,report:report};
+window.TestPage={patchGen:(p)=>{GEN={};patchGen(p);return GEN},makeTranscribe:null,decodeAll:decodeAll,report:report};
 refreshEnv();
 })();
 </script>
