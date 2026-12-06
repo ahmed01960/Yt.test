@@ -43,7 +43,7 @@ textarea{width:100%;min-height:120px;direction:ltr;font:12px/1.4 monospace;backg
 <body>
 <main>
 <h1>اختبار التفريغ (صفحة مستقلة)</h1>
-<div class="small muted" dir="ltr" style="text-align:right">asr-test v3 · patchGen</div>
+<div class="small muted" dir="ltr" style="text-align:right">asr-test v4 · asrseq v2 + توقيت النوافذ</div>
 <div class="small muted">مش جزء من التطبيق. بتجرّب نموذج التفريغ على ملف صوت من جهازك بنفس خط «حلّل الملف» (نفس كود المطابقة وقيد الترتيب)، من غير ما تلمس مكتبتك.</div>
 
 <section class="card" id="envcard">
@@ -333,7 +333,7 @@ textarea{width:100%;min-height:120px;direction:ltr;font:12px/1.4 monospace;backg
 
 </script>
 <script>
-/* asrseq_v1.js — 3ب-2: قيد الترتيب بين نوافذ التفريغ (Viterbi) + تحويل النتيجة لمقاطع segmap.
+/* asrseq_v2.js (من v1 — v1 ما اتلمسش) — تعديلين من تقريرين حقيقيين: rmin 6→2 (تلاوة مجوّدة بطيئة 1.5–3 حرف/ث) و«مطابقة شبه تامة وفريدة» ما بتتعاقبش على القفزة وثقتها ≥0.55. 3ب-2: قيد الترتيب بين نوافذ التفريغ (Viterbi) + تحويل النتيجة لمقاطع segmap.
  * دوال نقية. بتحتاج QuranText (quranText_v1.js) متعمله init. مفيش واجهة ولا تخزين. */
 (function (root) {
   'use strict';
@@ -341,11 +341,12 @@ textarea{width:100%;min-height:120px;direction:ltr;font:12px/1.4 monospace;backg
   var P = { // معاملات قابلة للضبط (لسه تخمين، اتقاست على محاكاة بس)
     K: 5,            // مرشحين لكل نافذة
     nullA: 0.32, nullB: 14, // حد «مش قرآن» حسب طول النص: null(len)=nullA+nullB/len (مقاس على قصاصات قرآنية مخلوطة: 0.55@60 0.44@120 0.38@250)
-    rmin: 6, rmax: 20, // سرعة التلاوة (حروف/ثانية) لتقدير المسافة المتوقعة بين نافذتين
+    rmin: 2, rmax: 20, // سرعة التلاوة (حروف/ثانية) لتقدير المسافة المتوقعة بين نافذتين
     slack: 60,       // سماح بالحروف
     repeatPen: 0.15, // رجوع قصير (الشيخ كرّر آية)
     jumpPen: 0.1,    // قفزة بعيدة. اتخفّضت من 0.5 بعد تفريغ حقيقي (العشاء: الفاتحة ثم الحديد 11): 0.5 كان بيرفض نافذة صح excess=0.17 بعد قفزة مشروعة
-    noneLink: 0.0    // تكلفة المرور بحالة «مفيش»
+    noneLink: 0.0,   // تكلفة المرور بحالة «مفيش»
+    exactScore: 0.95, exactMargin: 0.15, exactLen: 20, exactConf: 0.55 // «شبه تامة وفريدة»: تشابه ≥0.95، أطول من 19 حرف، وفرق ≥0.15 عن ثاني مرشح → مفيش عقوبة قفزة قدّامها، وثقتها ≥0.55 (قيم مقترحة من نافذة حقيقية واحدة: الفاتحة 1:7 في تلاوة أحمد السعيد)
   };
   function setMatcher(q) { QT = q; }
 
@@ -354,7 +355,7 @@ textarea{width:100%;min-height:120px;direction:ltr;font:12px/1.4 monospace;backg
     var d = b.s - a.e, lo = gap * p.rmin, hi = gap * p.rmax, mn = Math.min(lo, hi) - p.slack, mx = Math.max(lo, hi) + p.slack;
     if (d >= mn && d <= mx) return { cost: 0, ok: true };
     if (d < mn && d >= -((a.e - a.s) + 300)) return { cost: p.repeatPen, ok: false, kind: 'repeat' };
-    return { cost: p.jumpPen, ok: false, kind: 'jump' };
+    return { cost: b.exact ? 0 : p.jumpPen, ok: false, kind: 'jump' };
   }
 
   /* windows: [{t0,t1,text}] بالترتيب الزمني. text خام أو مطبّع (بنطبّعه). */
@@ -362,7 +363,7 @@ textarea{width:100%;min-height:120px;direction:ltr;font:12px/1.4 monospace;backg
     var p = Object.assign({}, P, opt || {}), n = windows.length, i, j, k;
     var C = windows.map(function (w) {
       var q = QT.normalize(w.text || ''), r = q.length >= 12 ? QT.match(q, { top: p.K }) : [], nl = nullLevel(q.length, p);
-      r.forEach(function (c) { c.len = q.length; c.excess = c.score - nl; });
+      r.forEach(function (c, ci) { c.len = q.length; c.excess = c.score - nl; c.exact = ci === 0 && c.score >= p.exactScore && q.length >= p.exactLen && (r.length < 2 || c.score - r[1].score >= p.exactMargin); });
       return r.filter(function (c) { return c.excess >= -0.05; });
     });
     // حالة k=-1 تعني «مفيش»
@@ -399,6 +400,7 @@ textarea{width:100%;min-height:120px;direction:ltr;font:12px/1.4 monospace;backg
       if (i > 0 && res[i - 1].cand && trans(res[i - 1].cand, r.cand, r.t0 - res[i - 1].t1, p).ok) r.support++;
       if (i < n - 1 && res[i + 1].cand && trans(r.cand, res[i + 1].cand, res[i + 1].t0 - r.t1, p).ok) r.support++;
       r.conf = confidence(r.cand.excess, r.support, (i > 0 ? 1 : 0) + (i < n - 1 ? 1 : 0));
+      if (r.cand.exact) r.conf = Math.max(r.conf, p.exactConf);
     });
     return res;
   }
@@ -564,7 +566,7 @@ const esc=(s)=>String(s).replace(/[&<>"]/g,(c)=>({'&':'&amp;','<':'&lt;','>':'&g
 const tick=(ms)=>new Promise((r)=>setTimeout(r,ms||0));
 const NORM_TXT=($('quran-norm-data')||{}).textContent;
 const MAX_DUR=1800,CAP=0.84;
-let GEN={},file=null,busy=false,cancel={v:false},mod=null,modUrl='',pipe=null,pipeKey='',QTready=false,last=null;
+let TM=[],GEN={},file=null,busy=false,cancel={v:false},mod=null,modUrl='',pipe=null,pipeKey='',QTready=false,last=null;
 
 /* ---------- حالة التخزين ---------- */
 async function modelCacheInfo(model){
@@ -675,7 +677,7 @@ async function makeTranscribe(st){
 /* ---------- التحليل ---------- */
 $('stop').onclick=()=>{cancel.v=true;$('stop').disabled=true};
 $('go').onclick=async()=>{
-  if(busy||!file)return;busy=true;cancel={v:false};let wl=null;
+  if(busy||!file)return;busy=true;cancel={v:false};TM=[];let wl=null;
   $('go').disabled=true;$('stop').style.display='';$('stop').disabled=false;$('result').innerHTML='';
   const live=$('live');live.innerHTML='<div class="bar"><i id="b"></i></div><div class="small" id="s" role="status" style="margin-top:6px"></div><div class="small muted" id="e"></div>';
   const st=(m)=>{$('s')&&($('s').textContent=m)},bar=(f)=>{$('b')&&($('b').style.width=Math.round(f*100)+'%')},eta=(m)=>{$('e')&&($('e').textContent=m)};
@@ -686,7 +688,7 @@ $('go').onclick=async()=>{
     await ensureText(st);
     const tr=await (window.TestPage.makeTranscribe||makeTranscribe)(st);
     const meta={duration:au.duration,srcRate:au.srcRate,asrSec:0,audioSec:0};
-    const timed=async(slice,sr,w)=>{if(w&&w.probe)st('بضيّق حد السورة…');const a=performance.now();try{return await tr(slice,sr,w)}finally{meta.asrSec+=(performance.now()-a)/1000;meta.audioSec+=slice.length/sr}};
+    const timed=async(slice,sr,w)=>{if(w&&w.probe)st('بضيّق حد السورة…');const a=performance.now();let txt='';try{txt=await tr(slice,sr,w);return txt}finally{const ms=performance.now()-a;meta.asrSec+=ms/1000;meta.audioSec+=slice.length/sr;TM.push({t0:+(w&&w.t0||0).toFixed(1),sec:+(slice.length/sr).toFixed(1),ms:Math.round(ms),chars:(txt||'').length,probe:!!(w&&w.probe)})}};
     const deps={AudioWin:AudioWin,AsrSeq:AsrSeq,SegMap:SegMap,counts:AYAH_COUNTS,QT:QuranText};
     const t0=performance.now();
     const out=await Analyze.analyze(deps,{pcm:au.pcm,sr:au.sr,duration:au.duration,transcribe:timed,cancel:cancel,opt:{W:o.W,stride:o.stride},
@@ -701,7 +703,7 @@ const ayr=(s)=>s.ayahFrom!=null?(s.ayahFrom===s.ayahTo?' آية '+ar(s.ayahFrom)
 const lab=(x)=>x>=0.85?'مؤكد':x>=0.5?'محتمل':'مخفي';
 function report(out,meta,o){
   const cand=(c)=>c&&{s:c.surah,a:c.ayahFrom,s2:c.surahTo,a2:c.ayahTo,score:+c.score.toFixed(3),exc:c.excess!=null?+c.excess.toFixed(3):undefined,len:c.len};
-  return JSON.stringify({v:3,page:'asr-test',ver:'v3',file:file&&file.name,size:file&&file.size,dur:+meta.duration.toFixed(1),model:o.model,dtype:o.dtype,lib:o.lib,W:o.W,stride:o.stride,srcRate:meta.srcRate,
+  return JSON.stringify({v:4,page:'asr-test',ver:'v4',asrseq:'v2',tm:TM,file:file&&file.name,size:file&&file.size,dur:+meta.duration.toFixed(1),model:o.model,dtype:o.dtype,lib:o.lib,W:o.W,stride:o.stride,srcRate:meta.srcRate,
     asrSec:+meta.asrSec.toFixed(1),audioSec:+meta.audioSec.toFixed(1),rtf:meta.audioSec?+(meta.asrSec/meta.audioSec).toFixed(2):null,pauses:out.pauses,cancelled:out.cancelled,ua:navigator.userAgent,gen:GEN,
     windows:out.windows.map((w,i)=>{const r=out.results[i]||{};return {t0:+w.t0.toFixed(1),t1:+w.t1.toFixed(1),text:w.text,err:w.error,top:(r.alts||[]).slice(0,3).map(cand),pick:cand(r.cand),sup:r.support,conf:r.conf}}),
     segments:out.segments.map((s)=>({a:+s.start.toFixed(1),b:+s.end.toFixed(1),s:s.surah,f:s.ayahFrom,t:s.ayahTo,c:s.conf})),bounds:out.bounds});
