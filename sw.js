@@ -1,6 +1,6 @@
 /* sw.js — صفحة اختبار التفريغ. بيحفظ الصفحة والمكتبة (jsdelivr) بس. ملفات النموذج بيحفظها transformers.js نفسه في Cache Storage باسم transformers-cache.
  * بيمسح بس الكاشات اللي أسماؤها بتبدأ بـ asr-test- (ماتلمسش كاشات تانية على نفس الدومين). */
-const PAGE = 'asr-test-page-v4', LIB = 'asr-test-lib-v1';
+const PAGE = 'asr-test-page-v5', LIB = 'asr-test-lib-v1';
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(PAGE).then((c) => c.addAll(['./', 'index.html'])).then(() => self.skipWaiting())); });
 self.addEventListener('activate', (e) => {
   e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k.indexOf('asr-test-') === 0 && k !== PAGE && k !== LIB).map((k) => caches.delete(k)))).then(() => self.clients.claim()));
